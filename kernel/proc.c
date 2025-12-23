@@ -23,13 +23,13 @@ extern char trampoline[]; // trampoline.S
 
 // initialize the proc table at boot time.
 void
-procinit(void)
+procinit(void) // 进程表与内核栈初始化
 {
   struct proc *p;
   
-  initlock(&pid_lock, "nextpid");
+  initlock(&pid_lock, "nextpid");  // 初始化进程表锁
   for(p = proc; p < &proc[NPROC]; p++) {
-      initlock(&p->lock, "proc");
+      initlock(&p->lock, "proc");  // 初始化进程锁 
 
       // Allocate a page for the process's kernel stack.
       // Map it high in memory, followed by an invalid
@@ -73,7 +73,7 @@ myproc(void) {
   return p;
 }
 
-int
+int //分配唯一的进程 ID
 allocpid() {
   int pid;
   
@@ -90,7 +90,7 @@ allocpid() {
 // and return with p->lock held.
 // If there are no free procs, or a memory allocation fails, return 0.
 static struct proc*
-allocproc(void)
+allocproc(void) //分配空进程（PCB 初始化），返回进程指针
 {
   struct proc *p;
 
@@ -136,7 +136,7 @@ found:
 // including user pages.
 // p->lock must be held.
 static void
-freeproc(struct proc *p)
+freeproc(struct proc *p) //释放进程
 {
   if(p->trapframe)
     kfree((void*)p->trapframe);
@@ -157,7 +157,7 @@ freeproc(struct proc *p)
 // Create a user page table for a given process,
 // with no user memory, but with trampoline pages.
 pagetable_t
-proc_pagetable(struct proc *p)
+proc_pagetable(struct proc *p) //为进程分配页表
 {
   pagetable_t pagetable;
 
@@ -190,7 +190,7 @@ proc_pagetable(struct proc *p)
 // Free a process's page table, and free the
 // physical memory it refers to.
 void
-proc_freepagetable(pagetable_t pagetable, uint64 sz)
+proc_freepagetable(pagetable_t pagetable, uint64 sz) //释放页表
 {
   uvmunmap(pagetable, TRAMPOLINE, 1, 0);
   uvmunmap(pagetable, TRAPFRAME, 1, 0);
@@ -210,8 +210,9 @@ uchar initcode[] = {
 };
 
 // Set up first user process.
+// 创建 xv6 的第一个用户进程（initcode），该进程会执行exec("/init")，最终启动init进程（xv6 的用户态初始化进程，负责启动 shell 等）；
 void
-userinit(void)
+userinit(void) 
 {
   struct proc *p;
 
@@ -258,7 +259,7 @@ growproc(int n)
 // Create a new process, copying the parent.
 // Sets up child kernel stack to return as if from fork() system call.
 int
-fork(void)
+fork(void) // 创建子进程（复制父进程）
 {
   int i, pid;
   struct proc *np;
@@ -307,7 +308,7 @@ fork(void)
 // Pass p's abandoned children to init.
 // Caller must hold p->lock.
 void
-reparent(struct proc *p)
+reparent(struct proc *p) // 将进程的孤儿进程交给init进程
 {
   struct proc *pp;
 
@@ -334,7 +335,7 @@ reparent(struct proc *p)
 // An exited process remains in the zombie state
 // until its parent calls wait().
 void
-exit(int status)
+exit(int status) // 退出进程
 {
   struct proc *p = myproc();
 
@@ -399,7 +400,7 @@ exit(int status)
 // Wait for a child process to exit and return its pid.
 // Return -1 if this process has no children.
 int
-wait(uint64 addr)
+wait(uint64 addr) // 等待子进程退出
 {
   struct proc *np;
   int havekids, pid;
@@ -458,7 +459,7 @@ wait(uint64 addr)
 //  - eventually that process transfers control
 //    via swtch back to the scheduler.
 void
-scheduler(void)
+scheduler(void) // 进程调度器
 {
   struct proc *p;
   struct cpu *c = mycpu();
@@ -502,7 +503,7 @@ scheduler(void)
 // break in the few places where a lock is held but
 // there's no process.
 void
-sched(void)
+sched(void) // 切换到调度器
 {
   int intena;
   struct proc *p = myproc();
@@ -523,7 +524,7 @@ sched(void)
 
 // Give up the CPU for one scheduling round.
 void
-yield(void)
+yield(void) // 放弃CPU
 {
   struct proc *p = myproc();
   acquire(&p->lock);
@@ -535,7 +536,7 @@ yield(void)
 // A fork child's very first scheduling by scheduler()
 // will swtch to forkret.
 void
-forkret(void)
+forkret(void) // fork子进程的第一次调度
 {
   static int first = 1;
 
@@ -555,8 +556,8 @@ forkret(void)
 
 // Atomically release lock and sleep on chan.
 // Reacquires lock when awakened.
-void
-sleep(void *chan, struct spinlock *lk)
+void 
+sleep(void *chan, struct spinlock *lk) // 原子释放锁并睡眠在chan上
 {
   struct proc *p = myproc();
   
@@ -590,7 +591,7 @@ sleep(void *chan, struct spinlock *lk)
 // Wake up all processes sleeping on chan.
 // Must be called without any p->lock.
 void
-wakeup(void *chan)
+wakeup(void *chan) // 唤醒所有在 chan 上睡眠的进程
 {
   struct proc *p;
 
@@ -606,7 +607,7 @@ wakeup(void *chan)
 // Wake up p if it is sleeping in wait(); used by exit().
 // Caller must hold p->lock.
 static void
-wakeup1(struct proc *p)
+wakeup1(struct proc *p) // 如果 p 在 wait() 中睡眠，则唤醒它；由 exit() 使用
 {
   if(!holding(&p->lock))
     panic("wakeup1");
@@ -619,7 +620,7 @@ wakeup1(struct proc *p)
 // The victim won't exit until it tries to return
 // to user space (see usertrap() in trap.c).
 int
-kill(int pid)
+kill(int pid) // 杀死给定 pid 的进程
 {
   struct proc *p;
 
@@ -643,7 +644,7 @@ kill(int pid)
 // depending on usr_dst.
 // Returns 0 on success, -1 on error.
 int
-either_copyout(int user_dst, uint64 dst, void *src, uint64 len)
+either_copyout(int user_dst, uint64 dst, void *src, uint64 len) // 复制到用户地址或内核地址，取决于 usr_dst
 {
   struct proc *p = myproc();
   if(user_dst){
@@ -658,7 +659,7 @@ either_copyout(int user_dst, uint64 dst, void *src, uint64 len)
 // depending on usr_src.
 // Returns 0 on success, -1 on error.
 int
-either_copyin(void *dst, int user_src, uint64 src, uint64 len)
+either_copyin(void *dst, int user_src, uint64 src, uint64 len) // 从用户地址或内核地址复制，取决于 usr_src
 {
   struct proc *p = myproc();
   if(user_src){
@@ -673,7 +674,7 @@ either_copyin(void *dst, int user_src, uint64 src, uint64 len)
 // Runs when user types ^P on console.
 // No lock to avoid wedging a stuck machine further.
 void
-procdump(void)
+procdump(void)  // 打印进程列表到控制台。用于调试
 {
   static char *states[] = {
   [UNUSED]    "unused",
@@ -699,7 +700,7 @@ procdump(void)
 }
 
 void
-kama_procnum(uint64 *dst)
+kama_procnum(uint64 *dst) // 获取进程数量
 {
   *dst = 0;
   struct proc *p;
