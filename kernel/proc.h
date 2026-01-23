@@ -103,4 +103,10 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+ 
+  int alarm_number;            // 闹钟周期数(要经过几个时钟周期才执行处理函数)
+  uint64 alarm_handler;        // 闹钟处理函数入口地址
+  int alarm_count;             // 闹钟计数器（每过一个时钟周期就加一）
+  int is_alarming;                    // 是否正在执行告警处理函数
+  struct trapframe* alarm_trapframe;  // 告警陷阱帧
 };
