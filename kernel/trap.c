@@ -75,7 +75,9 @@ usertrap(void)
       if(mappages(p->pagetable, PGROUNDDOWN(faulting_addr), PGSIZE, (uint64)pa, PTE_R | PTE_W | PTE_X | PTE_U) != 0) {
         kfree(pa);
         p->killed = 1;
-      }
+      } 
+    } else {
+      p->killed = 1;
     }
   }else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
