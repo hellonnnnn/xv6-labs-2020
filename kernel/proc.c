@@ -50,7 +50,7 @@ procinit(void)
 int
 cpuid()
 {
-  int id = r_tp();
+  int id = r_tp(); // 读取tp寄存器中的hartid（CPU编号）
   return id;
 }
 
@@ -59,16 +59,16 @@ cpuid()
 struct cpu*
 mycpu(void) {
   int id = cpuid();
-  struct cpu *c = &cpus[id];
+  struct cpu *c = &cpus[id]; // 根据CPU编号获取对应的cpu结构体
   return c;
 }
 
 // Return the current struct proc *, or zero if none.
 struct proc*
 myproc(void) {
-  push_off();
-  struct cpu *c = mycpu();
-  struct proc *p = c->proc;
+  push_off(); // 禁用中断，防止在获取当前进程时被调度切换
+  struct cpu *c = mycpu(); // 获取当前CPU的cpu结构体
+  struct proc *p = c->proc; // 获取当前CPU上运行的进程
   pop_off();
   return p;
 }
@@ -335,9 +335,10 @@ exit(int status)
   struct proc *p = myproc();
 
   if(p == initproc)
-    panic("init exiting");
+    panic("init exiting"); // init进程不能退出（兜底清理僵尸进程）
 
   // Close all open files.
+  // 1. 关闭所有打开的文件描述符：释放文件资源
   for(int fd = 0; fd < NOFILE; fd++){
     if(p->ofile[fd]){
       struct file *f = p->ofile[fd];
@@ -346,7 +347,8 @@ exit(int status)
     }
   }
 
-  begin_op();
+  // 2. 释放当前工作目录（cwd）的inode引用：文件系统资源清理
+  begin_op();   // 加锁, 防止并发操作
   iput(p->cwd);
   end_op();
   p->cwd = 0;
@@ -356,8 +358,9 @@ exit(int status)
   // acquired any other proc lock. so wake up init whether that's
   // necessary or not. init may miss this wakeup, but that seems
   // harmless.
+  // 3. 唤醒init进程：提前唤醒，避免子进程托管后init错过唤醒（容错设计）
   acquire(&initproc->lock);
-  wakeup1(initproc);
+  wakeup1(initproc);  // 仅唤醒init进程（即使不需要，也无害）
   release(&initproc->lock);
 
   // grab a copy of p->parent, to ensure that we unlock the same
@@ -366,28 +369,35 @@ exit(int status)
   // exiting parent, but the result will be a harmless spurious wakeup
   // to a dead or wrong process; proc structs are never re-allocated
   // as anything else.
+  // 4. 保存原始父进程：防止父进程在等待锁时将当前进程托管给init
   acquire(&p->lock);
-  struct proc *original_parent = p->parent;
+  struct proc *original_parent = p->parent; // 固定父进程，避免竞态
   release(&p->lock);
   
   // we need the parent's lock in order to wake it up from wait().
   // the parent-then-child rule says we have to lock it first.
-  acquire(&original_parent->lock);
+  // 5. 遵循锁顺序：先父锁（original_parent->lock），后子锁（p->lock）
+  acquire(&original_parent->lock); // 父进程锁：用于唤醒wait，避免丢失唤醒
 
-  acquire(&p->lock);
+  acquire(&p->lock); // 自身锁：保护状态修改
 
   // Give any children to init.
+  // 6. 托管子进程给init：避免当前进程退出后子进程成为“孤儿进程”
   reparent(p);
 
   // Parent might be sleeping in wait().
+  // 7. 唤醒父进程的wait：父进程可能在sleep中等待子进程退出
   wakeup1(original_parent);
 
+  // 8. 记录退出状态，标记为僵尸态（ZOMBIE）
   p->xstate = status;
   p->state = ZOMBIE;
 
+  // 9. 释放锁：先释放父进程锁，再释放自身锁（锁顺序反向释放）
   release(&original_parent->lock);
 
   // Jump into the scheduler, never to return.
+  // 10. 永久让出CPU：调度器不会再选中僵尸进程
   sched();
   panic("zombie exit");
 }
@@ -403,23 +413,29 @@ wait(uint64 addr)
 
   // hold p->lock for the whole time to avoid lost
   // wakeups from a child's exit().
+  // 1. 加父进程锁（p->lock）：作为sleep的条件锁，避免丢失唤醒
   acquire(&p->lock);
 
+  // 2. 扫描所有进程，查找当前进程的子进程
   for(;;){
     // Scan through table looking for exited children.
+    // 遵循锁顺序：先父锁（p->lock），后子锁（np->lock），避免死锁
     havekids = 0;
+    // 3. 遍历所有进程，查找当前进程的子进程
     for(np = proc; np < &proc[NPROC]; np++){
       // this code uses np->parent without holding np->lock.
       // acquiring the lock first would cause a deadlock,
       // since np might be an ancestor, and we already hold p->lock.
-      if(np->parent == p){
+      if(np->parent == p){ // np是当前进程的子进程
         // np->parent can't change between the check and the acquire()
         // because only the parent changes it, and we're the parent.
         acquire(&np->lock);
         havekids = 1;
+        // 4. 找到僵尸子进程：清理并返回其PID和退出状态
         if(np->state == ZOMBIE){
           // Found one.
           pid = np->pid;
+          // 将退出状态码写入用户空间（addr是用户态地址）
           if(addr != 0 && copyout(p->pagetable, addr, (char *)&np->xstate,
                                   sizeof(np->xstate)) < 0) {
             release(&np->lock);
@@ -436,12 +452,14 @@ wait(uint64 addr)
     }
 
     // No point waiting if we don't have any children.
+    // 5. 无子女 或 当前进程被kill：返回错误
     if(!havekids || p->killed){
       release(&p->lock);
       return -1;
     }
     
     // Wait for a child to exit.
+     // 6. 有子女但无僵尸进程：休眠等待子进程exit
     sleep(p, &p->lock);  //DOC: wait-sleep
   }
 }
@@ -459,31 +477,38 @@ scheduler(void)
   struct proc *p;
   struct cpu *c = mycpu();
   
-  c->proc = 0;
-  for(;;){
+  c->proc = 0; // 初始无当前进程
+  for(;;){ // 无限循环：持续寻找可运行进程
     // Avoid deadlock by ensuring that devices can interrupt.
-    intr_on();
+    intr_on(); // 开启中断（调度器本身允许被中断）
     
+    // 遍历进程表找RUNNABLE进程
     int nproc = 0;
     for(p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
       if(p->state != UNUSED) {
-        nproc++;
+        nproc++; // 统计有效进程数（排除未使用的进程槽位）
       }
       if(p->state == RUNNABLE) {
         // Switch to chosen process.  It is the process's job
         // to release its lock and then reacquire it
         // before jumping back to us.
         p->state = RUNNING;
-        c->proc = p;
+        c->proc = p; // 标记当前CPU的运行进程
+        // 切换到进程的context，释放CPU的调度器上下文
         swtch(&c->context, &p->context);
 
         // Process is done running for now.
         // It should have changed its p->state before coming back.
-        c->proc = 0;
+        c->proc = 0; // 进程让出CPU，清空当前CPU的进程标记
       }
       release(&p->lock);
     }
+//nproc <= 2：xv6 中init（PID 1）和sh（shell，PID 2）是常驻核心进程，当系统中仅剩余这两个进程时，说明无用户进程需要调度；
+//asm volatile("wfi")：执行 RISC-V 的等待中断（Wait For Interrupt） 指令：
+//作用：让 CPU 进入低功耗空闲状态，直到有中断触发（如定时器中断、I/O 中断）；
+//好处：避免调度器空循环占用 CPU 资源，降低系统功耗；
+//intr_on()：执行wfi前确保中断开启，否则 CPU 会一直休眠。
     if(nproc <= 2) {   // only init and sh exist
       intr_on();
       asm volatile("wfi");
@@ -563,24 +588,28 @@ sleep(void *chan, struct spinlock *lk)
   // guaranteed that we won't miss any wakeup
   // (wakeup locks p->lock),
   // so it's okay to release lk.
+  // 如果条件锁和进程锁是同一个，避免死锁（无需重复加锁）
   if(lk != &p->lock){  //DOC: sleeplock0
-    acquire(&p->lock);  //DOC: sleeplock1
-    release(lk);
+    acquire(&p->lock);  //DOC: sleeplock1 // 加进程锁：保护p->state/p->chan
+    release(lk);        // 释放条件锁
   }
 
   // Go to sleep.
-  p->chan = chan;
-  p->state = SLEEPING;
+  // 标记进程为休眠状态，关联等待通道
+  p->chan = chan; // 记录等待的通道（如管道、信号量）
+  p->state = SLEEPING; // 标记进程为休眠状态
 
+  // 让出CPU，切换到调度器（持有p->lock调用swtch）
   sched();
 
+   // 被唤醒后：重置状态，恢复锁持有
   // Tidy up.
-  p->chan = 0;
+  p->chan = 0; // 清空等待通道
 
   // Reacquire original lock.
   if(lk != &p->lock){
-    release(&p->lock);
-    acquire(lk);
+    release(&p->lock); // 释放进程锁
+    acquire(lk);       // 重新持有条件锁，保证调用方锁状态不变
   }
 }
 
@@ -591,8 +620,9 @@ wakeup(void *chan)
 {
   struct proc *p;
 
+  // 遍历所有进程，唤醒在指定chan上休眠的进程
   for(p = proc; p < &proc[NPROC]; p++) {
-    acquire(&p->lock);
+    acquire(&p->lock); // 加进程锁：保护p->state/p->chan的修改
     if(p->state == SLEEPING && p->chan == chan) {
       p->state = RUNNABLE;
     }

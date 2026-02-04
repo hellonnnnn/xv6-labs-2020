@@ -4,9 +4,10 @@
 # 
 # Save current registers in old. Load from new.	
 
-
+# 输入参数：a0=old context指针，a1=new context指针
 .globl swtch
 swtch:
+        # 1. 保存当前寄存器到old context（a0）
         sd ra, 0(a0)
         sd sp, 8(a0)
         sd s0, 16(a0)
@@ -22,6 +23,7 @@ swtch:
         sd s10, 96(a0)
         sd s11, 104(a0)
 
+        # 2. 从new context加载寄存器到当前寄存器（a1）
         ld ra, 0(a1)
         ld sp, 8(a1)
         ld s0, 16(a1)
@@ -37,6 +39,6 @@ swtch:
         ld s10, 96(a1)
         ld s11, 104(a1)
         
-        ret
+        ret # 返回到new context的ra（关键！）
 
 	

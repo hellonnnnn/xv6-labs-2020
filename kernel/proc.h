@@ -1,7 +1,8 @@
 // Saved registers for kernel context switches.
+// 切换进程时保存的寄存器状态
 struct context {
-  uint64 ra;
-  uint64 sp;
+  uint64 ra; // 返回地址（关键：保存swtch的返回地址）
+  uint64 sp; // 栈指针（切换栈的核心）
 
   // callee-saved
   uint64 s0;
@@ -20,13 +21,13 @@ struct context {
 
 // Per-CPU state.
 struct cpu {
-  struct proc *proc;          // The process running on this cpu, or null.
-  struct context context;     // swtch() here to enter scheduler().
-  int noff;                   // Depth of push_off() nesting.
-  int intena;                 // Were interrupts enabled before push_off()?
+  struct proc *proc;          // The process running on this cpu, or null.该CPU当前运行的进程（核心字段）
+  struct context context;     // swtch() here to enter scheduler(). 切换到调度器
+  int noff;                   // Depth of push_off() nesting. push_off() 中断禁用嵌套计数（避免重复开启/关闭）
+  int intena;                 // Were interrupts enabled before push_off()? // 中断是否允许的标记
 };
 
-extern struct cpu cpus[NCPU];
+extern struct cpu cpus[NCPU]; // 所有CPU的结构体数组，NCPU是最大核心数
 
 // per-process data for the trap handling code in trampoline.S.
 // sits in a page by itself just under the trampoline page in the
