@@ -21,12 +21,25 @@ struct run {
 struct {
   struct spinlock lock;
   struct run *freelist;
-} kmem;
+} kmem[NCPU];
+
+char* Locks_Lists[] = {
+  "kmem_Locks_Lists_0",
+  "kmem_Locks_Lists_1",
+  "kmem_Locks_Lists_2",
+  "kmem_Locks_Lists_3",
+  "kmem_Locks_Lists_4",
+  "kmem_Locks_Lists_5",
+  "kmem_Locks_Lists_6",
+  "kmem_Locks_Lists_7",
+};
 
 void
 kinit()
 {
-  initlock(&kmem.lock, "kmem");
+  for(int i = 0; i < 8; i++){
+    initlock(&kmem[i].lock, "Locks_Lists[i]");
+  }
   freerange(end, (void*)PHYSTOP);
 }
 
@@ -56,10 +69,16 @@ kfree(void *pa)
 
   r = (struct run*)pa;
 
-  acquire(&kmem.lock);
-  r->next = kmem.freelist;
-  kmem.freelist = r;
-  release(&kmem.lock);
+  push_off();
+
+  int cpu = cpuid();
+
+  acquire(&kmem[cpu].lock);
+  r->next = kmem[cpu].freelist;
+  kmem[cpu].freelist = r;
+  release(&kmem[cpu].lock);
+
+  pop_off();
 }
 
 // Allocate one 4096-byte page of physical memory.
@@ -70,11 +89,49 @@ kalloc(void)
 {
   struct run *r;
 
-  acquire(&kmem.lock);
-  r = kmem.freelist;
+  push_off();
+
+  int cpu = cpuid();
+
+  acquire(&kmem[cpu].lock);
+
+  if (!kmem[cpu].freelist)
+  {
+    int steal_num = 64;
+    for (int i = 0; i < NCPU; i++)
+    {
+      if (i == cpu)
+        continue; 
+
+      acquire(&kmem[i].lock);
+      if (!kmem[i].freelist)
+      {
+        release(&kmem[i].lock);
+        continue;
+      }
+
+      struct run* rr = kmem[i].freelist;
+      while(rr && steal_num){
+        kmem[i].freelist = rr->next;
+        rr->next = kmem[cpu].freelist;
+        kmem[cpu].freelist = rr;
+        rr = kmem[i].freelist;
+        steal_num--;
+      }
+
+      release(&kmem[i].lock);
+
+      if(steal_num == 0)
+        break;
+    }
+  }
+
+  r = kmem[cpu].freelist;
   if(r)
-    kmem.freelist = r->next;
-  release(&kmem.lock);
+    kmem[cpu].freelist = r->next;
+  release(&kmem[cpu].lock);
+
+  pop_off();
 
   if(r)
     memset((char*)r, 5, PGSIZE); // fill with junk
