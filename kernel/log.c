@@ -32,18 +32,18 @@
 
 // Contents of the header block, used for both the on-disk header block
 // and to keep track in memory of logged block# before commit.
-struct logheader {
-  int n;
-  int block[LOGSIZE];
+struct logheader {    // 日志头：存储日志中有效块的数量 + 目标块号数组
+  int n;              // 日志中包含的块数（0=空，>0=有已提交事务）
+  int block[LOGSIZE]; // 已提交事务中包含的块号列表
 };
 
 struct log {
   struct spinlock lock;
-  int start;
+  int start;            // 日志在磁盘上的起始块号（从超级块读取），超级块是文件系统在磁盘上的核心元数据结构，相当于整个文件系统的“总说明书”或“地图图例”。
   int size;
-  int outstanding; // how many FS sys calls are executing.
-  int committing;  // in commit(), please wait.
-  int dev;
+  int outstanding;      // how many FS sys calls are executing.// 正在执行的文件系统调用数（预定日志空间的调用数），即未提交的事务数
+  int committing;       // in commit(), please wait. 标记是否正在提交，防止并发提交
+  int dev;              // 磁盘设备号
   struct logheader lh;
 };
 struct log log;
@@ -58,13 +58,14 @@ initlog(int dev, struct superblock *sb)
     panic("initlog: too big logheader");
 
   initlock(&log.lock, "log");
-  log.start = sb->logstart;
+  log.start = sb->logstart; // 从超级块读日志起始块号
   log.size = sb->nlog;
   log.dev = dev;
-  recover_from_log();
+  recover_from_log(); // 启动时恢复崩溃的事务
 }
 
 // Copy committed blocks from log to their home location
+// 把日志块从日志区复制到文件系统的目标位置
 static void
 install_trans(int recovering)
 {
@@ -83,6 +84,7 @@ install_trans(int recovering)
 }
 
 // Read the log header from disk into the in-memory log header
+// 从磁盘读日志头到内存 log.lh
 static void
 read_head(void)
 {
@@ -99,6 +101,7 @@ read_head(void)
 // Write in-memory log header to disk.
 // This is the true point at which the
 // current transaction commits.
+// 把内存 log.lh 同步到磁盘日志头块（提交的核心标记）
 static void
 write_head(void)
 {
@@ -116,10 +119,10 @@ write_head(void)
 static void
 recover_from_log(void)
 {
-  read_head();
-  install_trans(1); // if committed, copy from log to disk
-  log.lh.n = 0;
-  write_head(); // clear the log
+  read_head();      // 从磁盘读日志头到内存
+  install_trans(1); // if committed, copy from log to disk，回放日志到文件系统（recovering=1 表示恢复阶段，不释放缓存）
+  log.lh.n = 0;    
+  write_head(); // clear the log，同步空日志头到磁盘，清空日志
 }
 
 // called at the start of each FS system call.
@@ -194,11 +197,11 @@ static void
 commit()
 {
   if (log.lh.n > 0) {
-    write_log();     // Write modified blocks from cache to log
-    write_head();    // Write header to disk -- the real commit
-    install_trans(0); // Now install writes to home locations
-    log.lh.n = 0;
-    write_head();    // Erase the transaction from the log
+    write_log();     // Write modified blocks from cache to log    // 步骤1：把缓存中的修改块复制到日志磁盘区
+    write_head();    // Write header to disk -- the real commit    // 步骤2：把日志头同步到磁盘，标记事务已提交
+    install_trans(0); // Now install writes to home locations      // 步骤3：把日志区中的修改块复制到文件系统的目标位置
+    log.lh.n = 0;                                                  // 清空日志头
+    write_head();    // Erase the transaction from the log         // 清空日志头后，再同步一次日志头到磁盘，清空日志
   }
 }
 
@@ -211,6 +214,7 @@ commit()
 //   modify bp->data[]
 //   log_write(bp)
 //   brelse(bp)
+//替代 bwrite：用户修改缓存后调用 log_write，而非直接 bwrite，保证修改先入日志。日志记录
 void
 log_write(struct buf *b)
 {
